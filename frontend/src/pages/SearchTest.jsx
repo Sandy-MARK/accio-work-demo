@@ -152,7 +152,7 @@ function StructuredCard({ s, meta }) {
 }
 
 export default function SearchTest({ meta }) {
-  const [q, setQ] = useState({ query: '', role: 'zhangsan', platform: '', market: '' })
+  const [q, setQ] = useState({ query: '', role: 'owner', platform: '', market: '', agent: '' })
   const [res, setRes] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -185,13 +185,23 @@ export default function SearchTest({ meta }) {
         </p>
       </header>
       <form className="card search-form" onSubmit={run}>
-        <input className="query" placeholder="例如：儿童玩具上架需要什么资质？ / 积分怎么计算 / TB-1001 发美国的价格和运费" value={q.query} onChange={set('query')} />
+        <input className="query" placeholder="例如：全站推学习期能调预算吗？ / 太阳能灯出口德国要什么认证 / 买家嫌贵怎么回" value={q.query} onChange={set('query')} />
         <select value={q.role} onChange={set('role')}>
           {Object.entries(meta.roles).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
             </option>
           ))}
+        </select>
+        <select value={q.agent} onChange={set('agent')}>
+          <option value="">不限 Agent</option>
+          {meta.options.business_domain
+            .filter(([k]) => k !== 'common')
+            .map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
         </select>
         <select value={q.platform} onChange={set('platform')}>
           <option value="">不限平台</option>

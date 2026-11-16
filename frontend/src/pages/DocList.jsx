@@ -6,8 +6,8 @@ import { REVIEW, STATUS, Tag, VALIDITY, expectedSteps, fmtSize, opt } from '../l
 const SPACE_PRESET = {
   kb_platform_rules: { knowledge_type: 'rule', source_type: 'official_rule', quality_grade: 'reviewed', business_domain: 'listing' },
   kb_help: { knowledge_type: 'qa', source_type: 'help_doc', quality_grade: 'reviewed', business_domain: 'common' },
-  kb_team_demo: { knowledge_type: 'data_table', source_type: 'user_upload', quality_grade: 'candidate', business_domain: 'sourcing' },
-  kb_user_demo: { knowledge_type: 'manual', source_type: 'user_upload', quality_grade: 'candidate', business_domain: 'sourcing' },
+  kb_team_demo: { knowledge_type: 'data_table', source_type: 'user_upload', quality_grade: 'candidate', business_domain: 'reception' },
+  kb_user_demo: { knowledge_type: 'manual', source_type: 'user_upload', quality_grade: 'candidate', business_domain: 'reception' },
 }
 
 const DEFAULTS = {
@@ -122,7 +122,7 @@ function UploadPanel({ meta, onDone }) {
             />
             {form.access_level === 'department' && <DeptPicker meta={meta} value={form.dept_ids} onChange={set} />}
             <Select meta={meta} field="source_type" label="来源类型" value={form.source_type} onChange={set} />
-            <Select meta={meta} field="business_domain" label="业务域" value={form.business_domain} onChange={set} />
+            <Select meta={meta} field="business_domain" label="适用 Agent" value={form.business_domain} onChange={set} />
             <Select meta={meta} field="platform" label="平台" value={form.platform} onChange={set} />
             <Select meta={meta} field="market" label="目标市场" value={form.market} onChange={set} />
             <Select meta={meta} field="language" label="语言" value={form.language} onChange={set} />
