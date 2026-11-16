@@ -1,4 +1,8 @@
 """阿里云百炼：text-embedding-v4 向量化、qwen3-rerank 重排、通义千问作答。"""
+import hashlib
+import math
+import re
+
 import httpx
 
 from . import config
@@ -20,7 +24,38 @@ def _check(r: httpx.Response, what: str) -> dict:
     return r.json()
 
 
+_GRAM = re.compile(r"[A-Za-z0-9]+|[\u3400-\u9fff]")
+
+
+def _grams(text: str) -> list[str]:
+    toks = [t.lower() for t in _GRAM.findall(text)]
+    cjk = [t for t in toks if len(t) == 1 and "\u3400" <= t <= "\u9fff"]
+    words = [t for t in toks if not ("\u3400" <= t <= "\u9fff")]
+    return words + cjk + [a + b for a, b in zip(cjk, cjk[1:])]
+
+
+def _mock_embed(text: str) -> list[float]:
+    """模拟模式：字词哈希向量，只用于离线演示与测试。"""
+    v = [0.0] * config.EMBED_DIM
+    for g in _grams(text):
+        h = int(hashlib.md5(g.encode()).hexdigest(), 16)
+        v[h % config.EMBED_DIM] += 1.0 if len(g) > 1 else 0.5
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return [x / n for x in v]
+
+
+def _mock_rerank(query: str, documents: list[str]) -> list[tuple[int, float]]:
+    q = set(_grams(query))
+    out = []
+    for i, d in enumerate(documents):
+        dg = set(_grams(d))
+        out.append((i, round(len(q & dg) / max(len(q), 1), 3)))
+    return sorted(out, key=lambda x: -x[1])
+
+
 def embed(texts: list[str]) -> list[list[float]]:
+    if config.MOCK:
+        return [_mock_embed(t) for t in texts]
     vectors: list[list[float]] = []
     for i in range(0, len(texts), config.EMBED_BATCH):
         batch = texts[i : i + config.EMBED_BATCH]
@@ -42,6 +77,8 @@ def embed(texts: list[str]) -> list[list[float]]:
 
 def rerank(query: str, documents: list[str]) -> list[tuple[int, float]]:
     """返回 [(原始下标, relevance_score)]，按分数从高到低。"""
+    if config.MOCK:
+        return _mock_rerank(query, documents)
     r = httpx.post(
         f"{config.BASE_URL}/api/v1/services/rerank/text-rerank/text-rerank",
         headers=_headers(),

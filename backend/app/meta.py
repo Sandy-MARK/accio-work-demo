@@ -4,9 +4,9 @@ from .chunk import STRATEGIES
 OPTIONS = {
     "knowledge_space_id": [
         ("kb_platform_rules", "平台规则库"),
-        ("kb_help", "帮助中心"),
-        ("kb_team_demo", "企业团队库（演示商家）"),
-        ("kb_user_demo", "个人知识库（张三）"),
+        ("kb_help", "官方说明与标准 QA"),
+        ("kb_team_demo", "商家团队库（演示店铺）"),
+        ("kb_user_demo", "个人知识库"),
     ],
     "knowledge_type": [(k, v["label"]) for k, v in STRATEGIES.items()],
     "table_kind": [("catalog", "商品目录"), ("price", "价格表"), ("freight", "运价表"), ("cost", "成本表")],
@@ -35,18 +35,19 @@ OPTIONS = {
         ("GB", "英国"),
         ("DE", "德国"),
         ("JP", "日本"),
+        ("EU", "欧盟"),
+        ("AU", "澳大利亚"),
+        ("FR", "法国"),
     ],
     "language": [("zh", "中文"), ("en", "英语"), ("ja", "日语"), ("de", "德语"), ("fr", "法语"), ("es", "西班牙语")],
+    # 适用 Agent（PRD 五（二）3.1 applicable_agents）：检索前按当前 Agent 过滤
     "business_domain": [
-        ("sourcing", "选品"),
-        ("procurement", "采购比价"),
-        ("listing", "发品"),
-        ("store_analytics", "店铺分析"),
-        ("ads", "广告"),
-        ("sales", "销售跟进"),
-        ("service", "客服售后"),
-        ("logistics", "物流关税"),
-        ("common", "通用"),
+        ("market", "市场洞察"),
+        ("store", "店铺分析"),
+        ("listing", "商品发品"),
+        ("reception", "客户接待"),
+        ("ads", "营销投放"),
+        ("common", "全部 Agent"),
     ],
     "access_level": [
         ("public", "公开"),
@@ -71,29 +72,18 @@ SPACES = {
     "kb_user_demo": {"layer": "个人知识层", "access": ["private"], "review": False},
 }
 
+# 检索身份：主账号与子账号对知识库的可见范围相同，差别在工具权限（见 assistant/tools.py）
 ROLES = {
-    "zhangsan": {
-        "label": "张三：商家销售部成员，个人库所有者",
+    "owner": {
+        "label": "主账号（老板）",
         "access": {"public", "enterprise", "department", "private"},
-        "dept": "sales",
+        "dept": "operations",
         "exclude_pii": False,
     },
-    "lisi": {
-        "label": "李四：商家财务部成员",
+    "staff": {
+        "label": "子账号（业务员）",
         "access": {"public", "enterprise", "department"},
-        "dept": "finance",
-        "exclude_pii": False,
-    },
-    "reception": {
-        "label": "AI 接待助手：面向买家",
-        "access": {"public", "enterprise"},
-        "dept": None,
-        "exclude_pii": True,
-    },
-    "official": {
-        "label": "Accio Work 官方 Agent",
-        "access": {"public", "internal"},
-        "dept": None,
+        "dept": "sales",
         "exclude_pii": False,
     },
 }
