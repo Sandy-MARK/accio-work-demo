@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>示例对话 · 国际站生意助手</title>
+<link rel="icon" type="image/jpeg" href="assets/accio-logo.jpeg">
+<link rel="stylesheet" href="live.css">
+<style>
+  :root{--green:#00a477;--mint:#e3f8f0;--ink:#222426;--muted:#85868d;--line:#e6e6e9;--soft:#f7f7f8}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:#fff;display:flex;min-height:100vh}
+  nav{width:280px;flex:0 0 280px;background:#d9e9eb;padding:20px 14px;overflow:auto;height:100vh;position:sticky;top:0}
+  nav h1{font-size:16px;margin:0 0 4px}
+  nav p{font-size:12px;color:#5d6b70;margin:0 0 14px;line-height:1.6}
+  nav h2{font-size:12px;color:#5d6b70;margin:14px 6px 6px;font-weight:500}
+  nav button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:7px 10px;border-radius:8px;font-size:13px;cursor:pointer;color:#2c3335;line-height:1.45}
+  nav button.on,nav button:hover{background:rgba(255,255,255,.7)}
+  main{flex:1;padding:28px 36px;max-width:980px}
+  .user{display:flex;justify-content:flex-end;margin:18px 0 10px}
+  .user div{background:#f0f0f2;border-radius:14px;padding:10px 14px;font-size:14px;max-width:70%}
+  .user small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+  .bot{border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+  .banner{font-size:12px;background:#fff7e0;color:#7a5a00;border-radius:10px;padding:8px 12px;margin-bottom:16px;line-height:1.6}
+  .banner a{color:var(--green)}
+  @media (max-width:760px){body{flex-direction:column}nav{width:auto;height:auto;position:static;flex:none}main{padding:18px}}
+</style>
+</head>
+<body>
+<nav>
+  <h1>示例对话</h1>
+  <p id="meta">国际站生意助手 · 5 个业务 Agent 的真实运行记录</p>
+  <div id="list"></div>
+</nav>
+<main>
+  <div class="banner">这里保存的是演示环境中真实跑过的对话与完整链路，供服务暂时不可用时查看。店铺、询盘与推广数据均为虚构。<a href="./">返回工作台在线提问</a></div>
+  <div id="view"></div>
+</main>
+<script>
+const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const inline = (t) => t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[(\d+)\]/g, '<sup class="live-cite">$1</sup>');
+function md(src) {
+  const out = []; let list = null; let table = [];
+  const close = () => { if (list) out.push(`</${list}>`); list = null; };
+  const flush = () => { if (!table.length) return; const rows = table.filter((l) => !/^\|?\s*:?-{2,}/.test(l)).map((l) => l.replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim())));
+    const [hd, ...bd] = rows; out.push(`<div class="live-table"><table><thead><tr>${hd.map((c) => `<th>${c}</th>`).join('')}</tr></thead><tbody>${bd.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`); table = []; };
+  for (const raw of h(src).split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('|')) { close(); table.push(line); continue; }
+    flush();
+    const b = line.match(/^[-*•]\s+(.*)/); const n = line.match(/^\d+[.、]\s*(.*)/);
+    if (b || n) { const tag = b ? 'ul' : 'ol'; if (list !== tag) { close(); out.push(`<${tag}>`); list = tag; } out.push(`<li>${inline((b || n)[1])}</li>`); continue; }
+    close(); if (!line) continue;
+    const hh = line.match(/^#{1,4}\s+(.*)/);
+    out.push(hh ? `<h4>${inline(hh[1])}</h4>` : line.startsWith('&gt;') ? `<blockquote>${inline(line.replace(/^&gt;\s*/, ''))}</blockquote>` : `<p>${inline(line)}</p>`);
+  }
+  close(); flush(); return out.join('');
+}
+function block(b) {
+  if (b.type === 'table') return `<div class="live-block"><h5>${h(b.title)}</h5><div class="live-table"><table><thead><tr>${b.columns.map((c) => `<th>${h(c)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${h(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${b.note ? `<small class="live-note">${h(b.note)}</small>` : ''}</div>`;
+  if (b.type === 'confirm') return `<div class="live-confirm"><h5>${h(b.title || '写操作确认')}</h5>${b.fields.filter(([, v]) => v).map(([k, v]) => `<div class="live-field"><span>${h(k)}</span><div>${h(v)}</div></div>`).join('')}<div class="live-confirm-state">${b.status === 'cancelled' ? '已取消' : '已确认并执行'}</div></div>`;
+  if (b.type === 'cards') return `<div class="live-block"><h5>${h(b.title)}</h5>${b.items.map((it) => `<div class="live-card">${Object.entries(it).map(([k, v]) => `<div class="live-field ${k === '跟进话术' ? 'script' : ''}"><span>${h(k)}</span><div>${h(v)}</div></div>`).join('')}</div>`).join('')}</div>`;
+  if (b.type === 'progress') return `<div class="live-block live-progress"><h5>${h(b.title)}</h5><ol>${b.steps.map((s) => `<li>${h(s.name)}</li>`).join('')}</ol></div>`;
+  if (b.type === 'report') return `<div class="live-report"><h4>${h(b.title)}</h4>${b.summary?.length ? `<div class="live-report-sec"><h5>结论摘要</h5><ul>${b.summary.map((x) => `<li>${h(x)}</li>`).join('')}</ul></div>` : ''}${(b.findings || []).length ? `<div class="live-report-sec"><h5>问题定位</h5><ul class="findings">${b.findings.map((f) => `<li><b>${h(f.title)}</b>${h(f.detail)}</li>`).join('')}</ul></div>` : ''}${(b.actions || []).length ? `<div class="live-report-sec"><h5>行动建议</h5><ol class="actions">${b.actions.map((a) => `<li><b>${h(a.action)}</b>${a.impact ? `<span>预期：${h(a.impact)}</span>` : ''}${a.agent ? `<em>${h(a.agent)}</em>` : ''}</li>`).join('')}</ol></div>` : ''}${b.notes ? `<small class="live-note">${h(b.notes)}</small>` : ''}</div>`;
+  return '';
+}
+const NODE = { guard: '风控', rewrite: '改写', intent: '意图', route: '路由', slots: '槽位', permission: '权限', rag: '检索', tool: '工具', skill: 'Skill', react: 'ReAct', generate: '生成', confirm: '确认', post: '后处理' };
+const MODE = { qa: 'FAQ 直答', rag: 'RAG 依据作答', choose: 'FAQ 请选择', empty: '知识库无依据', tool: 'Tool Use', skill: 'Skill', react: 'ReAct', confirm: '写操作待确认', done: '写操作已处理', clarify: '意图澄清', ask: '追问参数', switch: '切换建议', unsupported: '演示版未接入', dispatch: '分派到同事负责的 Agent', out_of_scope: '超出范围', refuse: '前置风控拦截', denied: '权限不足', chitchat: '能力介绍', error: '服务异常' };
+function turn(t) {
+  const r = t.r;
+  const head = `<div class="live-head">${r.agent_name ? `<span class="live-agent">${r.dispatched ? '由 ' : ''}<b>${h(r.agent_name)} Agent</b>${r.dispatched ? ' 处理' : ''}</span>` : ''}${r.intent ? `<span class="live-intent">${h(r.intent.code)} ${h(r.intent.name)}</span>` : ''}<span class="live-mode gray">${h(MODE[r.mode] || r.mode)}</span></div>`;
+  const src = r.sources?.length ? `<div class="live-sources"><h5>来源</h5><ol>${r.sources.map((s) => `<li><span class="live-cite">${s.n}</span><b>${h(s.doc_name)}</b> v${s.version}<small>${h(s.kind)} · ${h(s.locator)}</small></li>`).join('')}</ol></div>` : '';
+  const tr = `<details class="live-trace" open><summary>链路（${r.trace.steps.length} 步 · ${(r.trace.ms / 1000).toFixed(1)} 秒）</summary><ol>${r.trace.steps.map((s) => `<li class="${s.status || ''}"><span class="live-node">${h(NODE[s.node] || s.node)}</span><div><b>${h(s.title)}</b>${s.ms != null ? `<em>${s.ms} ms</em>` : ''}${s.model ? `<em>${h(s.model)}</em>` : ''}<p>${h(s.detail)}</p></div></li>`).join('')}</ol></details>`;
+  return `<div class="user"><div>${h(t.q)}${t.role === 'staff' ? '<small>以子账号身份提问</small>' : ''}</div></div><div class="bot">${head}${r.answer ? `<div class="live-answer">${md(r.answer)}</div>` : ''}${(r.blocks || []).map(block).join('')}${src}${tr}</div>`;
+}
+fetch('replays.json').then((r) => r.json()).then((data) => {
+  document.getElementById('meta').textContent = `记录于 ${data.recorded_at.replace('T', ' ')}${data.mock ? ' · 模拟模式' : ''}`;
+  const list = document.getElementById('list');
+  let last = '';
+  data.groups.forEach((g, i) => {
+    if (g.agent !== last) { list.insertAdjacentHTML('beforeend', `<h2>${h(g.agent)}</h2>`); last = g.agent; }
+    list.insertAdjacentHTML('beforeend', `<button data-i="${i}">${h(g.turns[0].q)}</button>`);
+  });
+  const show = (i) => {
+    document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', +b.dataset.i === i));
+    document.getElementById('view').innerHTML = data.groups[i].turns.map(turn).join('');
+    window.scrollTo(0, 0);
+  };
+  list.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(+b.dataset.i); });
+  show(0);
+}).catch(() => { document.getElementById('view').textContent = '示例对话暂未生成。'; });
+</script>
+</body>
+</html>

@@ -15,7 +15,7 @@ const META_FIELDS = [
   ['review_status', '审核状态', true],
   ['pii_level', '个人信息等级', true],
   ['processing_policy', '处理位置策略'],
-  ['business_domain', '业务域', true],
+  ['business_domain', '适用 Agent', true],
   ['platform', '平台', true],
   ['market', '目标市场', true],
   ['language', '语言', true],

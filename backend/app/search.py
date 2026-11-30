@@ -29,7 +29,7 @@ def validity(doc: dict, today: str) -> str:
     return "active"
 
 
-def _reason(d: dict, role: dict, platform: str | None, market: str | None, today: str) -> str | None:
+def _reason(d: dict, role: dict, platform: str | None, market: str | None, today: str, agent: str | None = None) -> str | None:
     if d["review_status"] != "approved":
         return f"审核状态为「{meta.label('review_status', d['review_status'])}」，审核通过前不参与检索"
     if d["access_level"] not in role["access"]:
@@ -45,10 +45,15 @@ def _reason(d: dict, role: dict, platform: str | None, market: str | None, today
         return f"平台 {d['platform']} 与筛选 {platform} 不符"
     if market and market not in d["market"].split(",") and d["market"] != "unknown":
         return f"市场 {d['market']} 不含 {market}"
+    if agent:
+        agents = d["business_domain"].split(",")
+        if agent not in agents and "common" not in agents:
+            names = "、".join(meta.label("business_domain", a) for a in agents)
+            return f"适用 Agent 为「{names}」，不含当前 Agent"
     return None
 
 
-def _visible(role_key: str, platform: str | None, market: str | None) -> tuple[dict, dict]:
+def _visible(role_key: str, platform: str | None, market: str | None, agent: str | None = None) -> tuple[dict, dict]:
     today = date.today().isoformat()
     role = meta.ROLES[role_key]
     with store.conn() as c:
@@ -57,7 +62,7 @@ def _visible(role_key: str, platform: str | None, market: str | None) -> tuple[d
     keep = {}
     for d in docs:
         d.pop("parsed_md", None)
-        if reason := _reason(d, role, platform, market, today):
+        if reason := _reason(d, role, platform, market, today, agent):
             stats["filtered_out"].append({"name": d["name"], "version": d["version"], "reason": reason})
         else:
             keep[d["doc_version_id"]] = d
@@ -152,10 +157,10 @@ def _brief(ch: dict, **extra) -> dict:
     }
 
 
-def search(query: str, role: str = "zhangsan", platform: str | None = None, market: str | None = None) -> dict:
+def search(query: str, role: str = "owner", platform: str | None = None, market: str | None = None, agent: str | None = None) -> dict:
     t0 = time.perf_counter()
     timing = {}
-    keep, stats = _visible(role, platform, market)
+    keep, stats = _visible(role, platform, market, agent)
     chunks = _load("chunks", keep, "AND kind != 'parent' AND embedding IS NOT NULL")
     units = _load("qa_units", keep, "AND embeddings IS NOT NULL")
     timing["过滤"] = round((time.perf_counter() - t0) * 1000)
@@ -185,11 +190,11 @@ def search(query: str, role: str = "zhangsan", platform: str | None = None, mark
         return result | {"status": "empty", "message": "没有可检索的文档块"}
 
     t = time.perf_counter()
-    kw = _bm25(query, chunks)[: config.RECALL_K]
+    kw = _bm25(query, chunks)[: config.CHANNEL_K]
     timing["关键词召回"] = round((time.perf_counter() - t) * 1000)
 
     t = time.perf_counter()
-    vec = sorted(((i, _cos(qv, c["embedding"])) for i, c in enumerate(chunks)), key=lambda x: -x[1])[: config.RECALL_K]
+    vec = sorted(((i, _cos(qv, c["embedding"])) for i, c in enumerate(chunks)), key=lambda x: -x[1])[: config.CHANNEL_K]
     timing["向量召回"] = round((time.perf_counter() - t) * 1000)
 
     fused: dict[int, float] = {}

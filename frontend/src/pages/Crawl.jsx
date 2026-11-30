@@ -124,7 +124,7 @@ export default function Crawl({ meta }) {
           <Select meta={meta} field="access_level" label="权限" value={form.access_level} onChange={set} options={accessOptions(meta, form.knowledge_space_id)} />
           {form.access_level === 'department' && <DeptPicker meta={meta} value={form.dept_ids} onChange={set} />}
           <Select meta={meta} field="source_type" label="来源类型" value={form.source_type} onChange={set} />
-          <Select meta={meta} field="business_domain" label="业务域" value={form.business_domain} onChange={set} />
+          <Select meta={meta} field="business_domain" label="适用 Agent" value={form.business_domain} onChange={set} />
           <Select meta={meta} field="platform" label="平台" value={form.platform} onChange={set} />
           <Select meta={meta} field="language" label="语言" value={form.language} onChange={set} />
           <Select meta={meta} field="quality_grade" label="质量等级" value={form.quality_grade} onChange={set} />

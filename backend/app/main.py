@@ -1,13 +1,66 @@
-from typing import Literal
+import time
+from collections import defaultdict, deque
+from datetime import date
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import answer, bailian, config, crawl, ingest, meta, search, store, tables
+from . import bailian, config, crawl, ingest, meta, search, seed, store, tables
+from .assistant import demo_data, pipeline, taxonomy, tools
+from .assistant.llm import USAGE
 from .chunk import STRATEGIES
 
-app = FastAPI(title="Accio Work 知识库演示")
-store.init()
+app = FastAPI(title="Accio Work · 国际站生意助手演示")
+SEED_LOG = seed.ensure()
+
+# ------------------------------------------------------------------ 访问控制与限流（公开部署用）
+_hits: dict[str, deque] = defaultdict(deque)
+_daily = {"date": "", "count": 0}
+LIMITED = {("POST", "/api/assistant"), ("POST", "/api/search")}
+ADMIN_WRITE = ("/api/docs", "/api/crawl")
+
+
+def _ip(req: Request) -> str:
+    return (req.headers.get("x-real-ip") or req.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            or (req.client.host if req.client else "?"))
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    code = request.query_params.get("code")
+    if config.ACCESS_CODE and code == config.ACCESS_CODE and request.method == "GET" and not path.startswith("/api/"):
+        resp = RedirectResponse(path)
+        resp.set_cookie("ac", code, max_age=30 * 24 * 3600, httponly=True, samesite="lax")
+        return resp
+    if config.ACCESS_CODE and path.startswith("/api/") and path != "/api/health":
+        if request.cookies.get("ac") != config.ACCESS_CODE and request.headers.get("x-access-code") != config.ACCESS_CODE:
+            return JSONResponse({"detail": "需要访问码：请使用分享给你的完整链接打开"}, status_code=401)
+    if config.PUBLIC_MODE and request.method in ("POST", "DELETE") and path.startswith(ADMIN_WRITE):
+        if not config.ADMIN_TOKEN or request.headers.get("x-admin-token") != config.ADMIN_TOKEN:
+            return JSONResponse({"detail": "公开演示环境下知识库为只读，上传、删除与抓取已关闭"}, status_code=403)
+    if (request.method, path) in LIMITED:
+        now = time.time()
+        q = _hits[_ip(request)]
+        while q and now - q[0] > 600:
+            q.popleft()
+        if len(q) >= config.RATE_PER_IP:
+            return JSONResponse({"detail": "提问太频繁了，请 10 分钟后再试"}, status_code=429)
+        today = date.today().isoformat()
+        if _daily["date"] != today:
+            _daily.update(date=today, count=0)
+        if _daily["count"] >= config.DAILY_LIMIT:
+            return JSONResponse({"detail": "今天的演示调用额度已用完，可以先看示例对话"}, status_code=429)
+        q.append(now)
+        _daily["count"] += 1
+    return await call_next(request)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "mock": config.MOCK, "seed": SEED_LOG, "usage": USAGE, "today": _daily}
 
 MAX_SIZE = 20 * 1024 * 1024
 
@@ -162,9 +215,10 @@ def run_crawl(source_id: str):
 
 class SearchReq(BaseModel):
     query: str
-    role: str = "zhangsan"
+    role: str = "owner"
     platform: str | None = None
     market: str | None = None
+    agent: str | None = None
 
 
 @app.post("/api/search")
@@ -173,24 +227,44 @@ def do_search(req: SearchReq):
         raise HTTPException(400, "请输入问题")
     if req.role not in meta.ROLES:
         raise HTTPException(400, "未知身份")
-    return _run(search.search, req.query.strip(), req.role, req.platform or None, req.market or None)
+    return _run(search.search, req.query.strip(), req.role, req.platform or None, req.market or None, req.agent or None)
 
 
-class ChatTurn(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str
+class AssistantReq(BaseModel):
+    query: str = ""
+    session_id: str | None = None
+    agent: str = "auto"
+    role: str = "owner"
+    intent: str | None = None
+    confirm: dict | None = None
 
 
-class ChatReq(BaseModel):
-    query: str
-    role: str = "zhangsan"
-    history: list[ChatTurn] = []
+@app.get("/api/assistant/meta")
+def assistant_meta():
+    return {
+        "agents": taxonomy.AGENTS,
+        "suggested": taxonomy.SUGGESTED,
+        "roles": {k: v["label"] for k, v in tools.ROLES.items()},
+        "store": demo_data.STORE,
+        "intents": {k: {"name": v["name"], "agent": v["agent"], "route": v["route"], "impl": v["impl"]} for k, v in taxonomy.INTENTS.items()},
+        "mock": config.MOCK,
+    }
 
 
-@app.post("/api/chat")
-def do_chat(req: ChatReq):
-    if not req.query.strip():
+@app.post("/api/assistant")
+def assistant(req: AssistantReq):
+    q = req.query.strip()
+    if not q and not req.confirm:
         raise HTTPException(400, "请输入问题")
-    if req.role not in meta.ROLES:
-        raise HTTPException(400, "未知身份")
-    return _run(answer.answer, req.query.strip(), req.role, [t.model_dump() for t in req.history])
+    if len(q) > 4000:
+        raise HTTPException(400, "单次最多 4,000 字")
+    return _run(pipeline.handle, req.model_dump())
+
+
+# ------------------------------------------------------------------ 静态页面：前台工作台与知识库后台
+_WEB = config.ROOT.parent / "web" / "dist"
+_ADMIN = config.ROOT.parent / "frontend" / "dist"
+if _ADMIN.exists():
+    app.mount("/admin", StaticFiles(directory=_ADMIN, html=True), name="admin")
+if _WEB.exists():
+    app.mount("/", StaticFiles(directory=_WEB, html=True), name="web")
