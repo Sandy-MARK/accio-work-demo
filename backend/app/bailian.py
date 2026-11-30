@@ -12,6 +12,10 @@ class BailianError(RuntimeError):
     pass
 
 
+# 所有百炼调用共用一个连接池：复用已建立的 HTTPS 连接，省掉每次 0.5–2 秒的握手（重排超时只有 2 秒）
+http = httpx.Client(timeout=60, limits=httpx.Limits(max_keepalive_connections=10, keepalive_expiry=60))
+
+
 def _headers() -> dict:
     if not config.API_KEY:
         raise BailianError("未配置 DASHSCOPE_API_KEY，请在 backend/.env 中填写后重启后端")
@@ -59,7 +63,7 @@ def embed(texts: list[str]) -> list[list[float]]:
     vectors: list[list[float]] = []
     for i in range(0, len(texts), config.EMBED_BATCH):
         batch = texts[i : i + config.EMBED_BATCH]
-        r = httpx.post(
+        r = http.post(
             f"{config.BASE_URL}/compatible-mode/v1/embeddings",
             headers=_headers(),
             json={
@@ -79,7 +83,7 @@ def rerank(query: str, documents: list[str]) -> list[tuple[int, float]]:
     """返回 [(原始下标, relevance_score)]，按分数从高到低。"""
     if config.MOCK:
         return _mock_rerank(query, documents)
-    r = httpx.post(
+    r = http.post(
         f"{config.BASE_URL}/api/v1/services/rerank/text-rerank/text-rerank",
         headers=_headers(),
         json={
@@ -94,7 +98,7 @@ def rerank(query: str, documents: list[str]) -> list[tuple[int, float]]:
 
 
 def chat(messages: list[dict]) -> str:
-    r = httpx.post(
+    r = http.post(
         f"{config.BASE_URL}/compatible-mode/v1/chat/completions",
         headers=_headers(),
         json={"model": config.CHAT_MODEL, "messages": messages, "temperature": 0.2},

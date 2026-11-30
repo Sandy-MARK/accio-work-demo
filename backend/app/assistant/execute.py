@@ -130,22 +130,29 @@ SUMMARY_SYSTEM = """# Role
 你是国际站生意助手的回复生成模块，根据本轮工具返回的数据给卖家结论。
 
 # Core Rules（严格执行）
-1. 回答中的每个数字必须来自工具返回，原样引用；不要自己计算新的数字（环比、商机成本等已在数据中给出）。
+1. 回答中的每个数字必须来自工具返回，原样引用；不要自己计算新的数字（不求和、不求平均、不算占比；环比、商机成本等已在数据中给出）。
 2. 工具返回为空时说明「该时间段暂无数据」，不把缺失当作 0。
 3. 2–4 句话：先给结论，再给 1–2 个值得注意的点。不要重复列出完整表格，表格会单独展示。
-4. 最后一句给出下一步建议；需要其他 Agent 处理时写明 Agent 名称。
-5. 不要提及工具名、接口名。使用 Markdown。"""
+4. 最后一句给出下一步建议；当前 Agent 自己能做的直接说可以怎么做，不要说「交给当前 Agent」；需要其他 Agent 处理时写明 Agent 名称，只能从这些里选：市场洞察、店铺分析、商品发品、客户接待、营销投放（以及同事负责的视觉素材、店铺装修、物流履约、风险合规），不要自创 Agent。
+5. 不要提及工具名、接口名。使用 Markdown。
+6. 不要承诺系统没有提供的能力（如「我可以立即为您执行调优」「配置自动回复」）；需要执行操作时，告诉卖家可以直接说出指令，例如「暂停 Solar Light-US 计划」。"""
 
 
-def summarize(q: str, data: dict, trace: list, fallback: str) -> str:
+def summarize(q: str, data: dict, trace: list, fallback: str, agent: str = "") -> str:
     raw = json.dumps(data, ensure_ascii=False)
-    text = generate(SUMMARY_SYSTEM, f"卖家问题：{q}\n\n工具返回：\n{raw[:6000]}", trace, title="工具结果总结")
+    who = f"当前 Agent：{agent}\n" if agent else ""
+    text = generate(SUMMARY_SYSTEM, f"{who}卖家问题：{q}\n\n工具返回：\n{raw[:6000]}", trace, title="工具结果总结")
     if text is None:
         return fallback
     checked, removed = number_check(text, raw)
     step(trace, "post", "数字一致性校验", "通过" if not removed else f"删除 {removed} 句数字与工具返回不一致的内容",
          status="ok" if not removed else "fixed")
     return checked or fallback
+
+
+def _agent(code: str) -> str:
+    from .taxonomy import AGENTS
+    return AGENTS[INTENTS[code]["agent"]]["name"]
 
 
 def _pct(a, b):
@@ -163,38 +170,38 @@ def tool_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list)
             blocks.append(table("最近一周环比", [d["环比"]]))
         if d.get("上周询盘国家分布"):
             blocks.append(table("上周询盘国家分布", d["上周询盘国家分布"]))
-        return {"mode": "tool", "answer": summarize(q, d, trace, fb), "blocks": blocks, "data": d}
+        return {"mode": "tool", "answer": summarize(q, d, trace, fb, _agent(code)), "blocks": blocks, "data": d}
     if code == "S03":
         d = run_tool("advisor_get_product_ranking", {"sort_by": slots.get("sort_by", "询盘"), "top_n": slots.get("top_n", 3)}, s, role, trace)
         s["entities"]["products"] = [r["SKU"] for r in d["排行"]]
         fb = f"{d['统计周期']} 按{slots.get('sort_by', '询盘')}排第一的是 {d['排行'][0]['商品']}。"
-        return {"mode": "tool", "answer": summarize(q, d, trace, fb), "blocks": [table(f"商品排行（{d['统计周期']}）", d["排行"])], "data": d}
+        return {"mode": "tool", "answer": summarize(q, d, trace, fb, _agent(code)), "blocks": [table(f"商品排行（{d['统计周期']}）", d["排行"])], "data": d}
     if code == "M02":
         d = run_tool("rfq_search", {"keyword": slots.get("keyword", "")}, s, role, trace)
-        return {"mode": "tool", "answer": summarize(q, d, trace, f"找到 {len(d['RFQ'])} 条相关 RFQ。"),
+        return {"mode": "tool", "answer": summarize(q, d, trace, f"找到 {len(d['RFQ'])} 条相关 RFQ。", _agent(code)),
                 "blocks": [table("RFQ 商机", d["RFQ"], d["说明"])], "data": d}
     if code == "M04":
         d = run_tool("market_get_hot_products", {"category": slots.get("category")}, s, role, trace)
-        return {"mode": "tool", "answer": summarize(q, d, trace, "以下是类目热卖商品。"),
+        return {"mode": "tool", "answer": summarize(q, d, trace, "以下是类目热卖商品。", _agent(code)),
                 "blocks": [table(f"{d['类目']}热卖商品（{d['统计周期']}）", d["热卖商品"], d["说明"])], "data": d}
     if code == "P02":
         d = run_tool("product_get_category_attributes", {"product": slots["product"]}, s, role, trace)
         fb = f"建议发布在「{d['推荐类目']}」，必填属性共 {len(d['必填属性'])} 项。"
         rows = [{"序号": i + 1, "必填属性": a} for i, a in enumerate(d["必填属性"])]
-        return {"mode": "tool", "answer": summarize(q, d, trace, fb), "blocks": [table(f"必填属性：{d['推荐类目']}", rows, d["说明"])], "data": d}
+        return {"mode": "tool", "answer": summarize(q, d, trace, fb, _agent(code)), "blocks": [table(f"必填属性：{d['推荐类目']}", rows, d["说明"])], "data": d}
     if code == "C02":
         args = {k: slots.get(k) for k in ("days", "reply_status", "value_level", "country") if slots.get(k)}
         d = run_tool("inquiry_list", args, s, role, trace)
         s["entities"]["buyers"] = [r["买家"] for r in d["买家"]]
         rows = [{k: v for k, v in r.items() if k != "买家最后一条"} for r in d["买家"]]
-        return {"mode": "tool", "answer": summarize(q, d, trace, f"符合条件的买家共 {d['数量']} 位。"),
+        return {"mode": "tool", "answer": summarize(q, d, trace, f"符合条件的买家共 {d['数量']} 位。", _agent(code)),
                 "blocks": [table("询盘买家", rows)], "data": d,
                 "options": [{"label": "给已读未回的买家生成跟进话术", "query": "找出过去 7 天已读未回的买家，给我跟进话术"}] if d["数量"] else []}
     if code == "A02":
         args = {"campaign_ids": [slots["campaign"]]} if slots.get("campaign") else {}
         d = run_tool("ads_get_campaign_report", args, s, role, trace)
         s["entities"]["campaigns"] = [r["计划"] for r in d["计划"]]
-        return {"mode": "tool", "answer": summarize(q, d, trace, "以下是推广计划近 14 天的数据。"),
+        return {"mode": "tool", "answer": summarize(q, d, trace, "以下是推广计划近 14 天的数据。", _agent(code)),
                 "blocks": [table(f"推广计划（{d['统计周期']}）", d["计划"], d["口径"])], "data": d,
                 "options": [{"label": "诊断哪些计划花钱多不出商机", "query": "最近两周哪些计划点击高但商机少，帮我诊断一下"}]}
     raise ValueError(code)
@@ -229,6 +236,8 @@ def write_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list
         else:
             c = tools._find_campaign(camp, s)
         tip = "该计划仍在 7 天学习期内，调整会使算法重新学习。" if c["学习期"] == "学习期内" else ""
+        default_tip = {"ads_update_budget": "调整后按新的日预算投放，已产生的花费不受影响。",
+                       "ads_update_campaign_status": "暂停后该计划立即停止展示，已产生的数据保留。"}[name]
         if name == "ads_update_budget":
             args = {"campaign_id": c["计划 ID"], "daily_budget": slots["daily_budget"]}
             change = f"日预算 ¥{c['日预算(元)']} → ¥{slots['daily_budget']}"
@@ -241,7 +250,7 @@ def write_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list
             change = f"状态 {c['状态']} → {status}"
             op = "暂停推广计划" if status == "暂停" else "启用推广计划"
         card = _card(s, name, args, op, f"计划「{c['计划']}」（ID {c['计划 ID']}，日预算 ¥{c['日预算(元)']}，近 14 天花费 ¥{c['近14天花费(元)']}）",
-                     change, tip or "暂停后该计划立即停止展示，已产生的数据保留。")
+                     change, tip or default_tip)
         return {"mode": "confirm", "answer": f"我找到了要操作的计划，请确认：", "blocks": [card]}
     if code == "C04":
         need = tools.check_permission("message_send", role)
@@ -302,7 +311,8 @@ def load_skill(name: str, trace: list) -> str:
 
 
 SKILL_SYSTEM = """你是国际站生意助手的 Skill 执行模块。严格按下面的 SKILL.md 执行：steps 中的工具已由系统调用完毕，结果在「工具结果」里；你负责按 output_template 生成内容，并遵守 constraints。
-数字只用工具结果里的原值，不自行计算。不要提及工具名。使用 Markdown；表格会由系统单独展示，正文不要重复完整数据表。
+数字只用工具结果里的原值，不自行计算（不求和、不算占比）。不要提及工具名。使用 Markdown；表格会由系统单独展示，正文不要重复完整数据表。
+提到对应 Agent 时只能用：市场洞察、店铺分析、商品发品、客户接待、营销投放。
 
 {skill}"""
 
@@ -319,6 +329,7 @@ def skill_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list
         step(trace, "skill", "步骤 3：合并两份数据", f"按商品合并 {len(merged)} 行（程序完成）")
         data = {"合并数据": merged, "国际站统计周期": hot["统计周期"], "说明": [hot["说明"], amz["来源"]]}
         text = generate(sys, f"卖家需求：{q}\n\n工具结果：{json.dumps(data, ensure_ascii=False)}", trace, title="按模板生成选品洞察")
+        text = _checked(text, data, trace)
         top = sorted(merged, key=lambda r: -r["供需指数"])[:2]
         fb = "供需指数最高的方向是 " + "、".join(r["商品"] for r in top) + "（规则生成，未经大模型分析）。"
         return {"mode": "skill", "answer": text or fb, "blocks": [table("国际站 × Amazon 合并数据", merged, "；".join(data["说明"]))],
@@ -336,6 +347,7 @@ def skill_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list
                 "询盘国家分布": d["上周询盘国家分布"], "商品排行": rk["排行"]}
         note = "" if rt == "周报" else f"（演示版按周报口径生成{rt}预览）"
         text = generate(sys, f"卖家需求：{q}{note}\n\n工具结果：{json.dumps(data, ensure_ascii=False)}", trace, title=f"按模板生成经营{rt}")
+        text = _checked(text, data, trace)
         fb = f"{cur['time_range']} 询盘 {cur['询盘']} 条，环比 {_pct(cur['询盘'], prev['询盘'])}；异常指标：{'、'.join(abnormal) or '无'}。"
         blocks = [table(f"核心指标（本期 {cur['time_range']}）", rows, d["口径"]), table("商品询盘排行", rk["排行"]),
                   table("询盘国家分布", d["上周询盘国家分布"])]
@@ -361,7 +373,7 @@ def skill_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list
         rules = "\n".join(c["text"] for c in rule.get("final", [])[:3]) or "标题不超过 128 个字符；不得堆砌关键词；不得使用无关品牌词与绝对化用语。"
         step(trace, "skill", "步骤 3：检索标题规则", f"从发品规范库取 {len(rule.get('final', []))} 条条款")
         user = (f"卖家需求：{q}\n\n商品资料：{json.dumps(prod, ensure_ascii=False)}\n热搜趋势：{json.dumps(hot['热卖商品'][:4], ensure_ascii=False)}\n"
-                f"标题规则：\n{rules}\n\n请只输出 JSON：{{\"titles\": [{{\"style\": \"侧重卖点\", \"title\": \"\", \"why\": \"\"}}], \"keywords\": [\"\", \"\", \"\"]}}")
+                f"标题规则：\n{rules}\n\n请只输出 JSON：{{\"titles\": [{{\"style\": \"侧重卖点\", \"title\": \"\", \"why\": \"一句话说明思路，不写字符数（程序会统计）\"}}], \"keywords\": [\"\", \"\", \"\"]}}")
         t = time.perf_counter()
         try:
             out, info = llm.chat_json("chat", sys, user, max_tokens=800)
@@ -437,9 +449,20 @@ def skill_intent(code: str, q: str, slots: dict, s: dict, role: str, trace: list
         learning = [r["计划"] for r in rows if r["学习期"] == "学习期内"]
         step(trace, "skill", "步骤 2：排序与学习期标注", f"学习期内：{'、'.join(learning) or '无'}（程序完成）")
         text = generate(sys, f"卖家需求：{q}\n\n工具结果：{json.dumps(d, ensure_ascii=False)}", trace, title="按模板生成投放周报")
+        text = _checked(text, d, trace)
         return {"mode": "skill", "answer": text or "以下是投放周报数据（模板生成）。", "blocks": [table(f"推广计划（{d['统计周期']}）", rows, d["口径"])],
                 "options": [{"label": "诊断哪些计划花钱多不出商机", "query": "最近两周哪些计划点击高但商机少，帮我诊断一下"}]}
     raise ValueError(code)
+
+
+def _checked(text: str | None, data: dict, trace: list) -> str | None:
+    """Skill 生成的正文也做数字一致性校验（PRD 五（三）8.1）。"""
+    if not text:
+        return text
+    new, removed = number_check(text, json.dumps(data, ensure_ascii=False))
+    step(trace, "post", "数字一致性校验", "通过" if not removed else f"删除 {removed} 处数字与工具返回不一致的内容",
+         status="ok" if not removed else "fixed")
+    return new or None
 
 
 def capabilities() -> str:

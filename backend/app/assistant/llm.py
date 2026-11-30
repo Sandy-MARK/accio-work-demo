@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from .. import config
+from .. import bailian, config
 
 # 节点 → 模型；可用环境变量覆盖。模型不可用时依次尝试后面的备选。
 MODELS = {
@@ -37,19 +37,22 @@ def chat(node: str, messages: list[dict], *, json_mode: bool = False, temperatur
         body = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
-        if node != "reason":
-            body["enable_thinking"] = False
+        # 显式关闭深度思考：新一代 Qwen 部分模型默认开启思考，思考模式不支持 JSON 输出，而且非流式调用会很慢
+        body["enable_thinking"] = False
         t = time.perf_counter()
         try:
-            r = httpx.post(f"{config.BASE_URL}/compatible-mode/v1/chat/completions",
+            r = bailian.http.post(f"{config.BASE_URL}/compatible-mode/v1/chat/completions",
                            headers={"Authorization": f"Bearer {config.API_KEY}"}, json=body, timeout=config.CHAT_TIMEOUT)
         except httpx.HTTPError as e:
             last = f"{model} 网络错误：{e}"
             continue
         if r.status_code != 200:
             last = f"{model} HTTP {r.status_code} {r.text[:200]}"
-            if r.status_code in (400, 404) and ("model" in r.text.lower() or "not found" in r.text.lower()):
+            # 只有「模型不存在 / 无权限使用」才把模型拉黑；参数错误等 400 不拉黑，避免误伤可用模型
+            if r.status_code == 404 or re.search(r"model_not_found|model.{0,40}(not exist|does not exist|not found|not supported)"
+                                                 r"|Model\.AccessDenied", r.text, re.I):
                 _dead.add(model)
+                continue
             if r.status_code in (401, 403) or "Arrearage" in r.text or "quota" in r.text.lower():
                 raise LLMError(f"百炼账号不可用（可能是额度用完或 Key 失效）：{r.text[:200]}")
             continue
@@ -58,7 +61,10 @@ def chat(node: str, messages: list[dict], *, json_mode: bool = False, temperatur
         USAGE["calls"] += 1
         USAGE["input_tokens"] += u.get("prompt_tokens", 0)
         USAGE["output_tokens"] += u.get("completion_tokens", 0)
-        text = data["choices"][0]["message"]["content"].strip()
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        if not text:
+            last = f"{model} 返回空内容"
+            continue
         return text, {"model": model, "ms": round((time.perf_counter() - t) * 1000),
                       "tokens": u.get("total_tokens", 0)}
     raise LLMError(last or "没有可用模型")

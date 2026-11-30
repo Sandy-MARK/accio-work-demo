@@ -31,7 +31,7 @@ _PROMISE = [("一定能", "有望"), ("肯定会", "预计会"), ("保证", "力
 _DONE = re.compile(r"已(帮你)?(暂停|启用|发送|发布|调整|保存|修改)")
 
 
-def post_process(text: str, *, executed: bool = False) -> tuple[str, list[str]]:
+def post_process(text: str, *, executed: bool = False, write_ctx: bool = True) -> tuple[str, list[str]]:
     """脱敏、内部名称替换、效果承诺与「未确认称已执行」检查。返回 (文本, 触发的规则)。"""
     hits = []
     new = _EMAIL.sub(lambda m: f"{m.group(1)}***@{m.group(2)}", text)
@@ -47,26 +47,57 @@ def post_process(text: str, *, executed: bool = False) -> tuple[str, list[str]]:
         if a in text:
             text = text.replace(a, b)
             hits.append("效果承诺已改为中性表述")
-    if not executed and _DONE.search(text):
+    if write_ctx and not executed and _DONE.search(text):
         text = _DONE.sub(lambda m: f"已准备好{m.group(2)}（需你在确认卡中确认）", text)
         hits.append("未确认的操作不得写成已执行")
     return text, sorted(set(hits))
 
 
-_NUM = re.compile(r"(?<![A-Za-z\-])\d[\d,]*\.?\d*%?")
+_CODE = re.compile(r"[A-Za-z]+-\d+")          # SKU、计划名里的编号（如 SL-1001），不算数据
+_NUM = re.compile(r"(?<![\d.])\d[\d,]*(?:\.\d+)?%?")
+
+
+def _nums(text: str) -> list[str]:
+    return [n.replace(",", "") for n in _NUM.findall(_CODE.sub(" ", text))]
+
+
+def _clauses(sent: str) -> list[str]:
+    """按逗号切分句，括号里的逗号不切，避免删掉分句后留下半个括号。"""
+    parts, buf, depth = [], "", 0
+    for ch in sent:
+        buf += ch
+        depth += ch in "（(" and 1 or (-1 if ch in "）)" else 0)
+        if ch in "，," and depth <= 0:
+            parts.append(buf)
+            buf, depth = "", 0
+    return parts + ([buf] if buf else [])
 
 
 def number_check(text: str, evidence: str) -> tuple[str, int]:
-    """数字一致性：回答里的数字必须出现在本轮工具返回中；不一致的句子删除（PRD 五（三）8.1 编造数据）。"""
-    pool = {n.replace(",", "") for n in _NUM.findall(evidence)}
+    """数字一致性：回答里的数字必须出现在本轮工具返回中（PRD 五（三）8.1 编造数据）。
+    不一致时只删掉含错误数字的分句，保留同一句里正确的结论；返回 (文本, 删除的分句数)。"""
+    pool = set(_nums(evidence))
+
+    def bad(seg: str) -> bool:
+        for n in _nums(seg):
+            v = n.rstrip("%")
+            if len(v.replace(".", "")) >= 3 and v not in pool and v + "%" not in pool and not any(v in p for p in pool):
+                return True
+        return False
+
     removed = 0
     out = []
     for sent in re.split(r"(?<=[。；！？\n])", text):
-        nums = [n.replace(",", "").rstrip("%") for n in _NUM.findall(sent)]
-        bad = [n for n in nums if len(n.replace(".", "")) >= 3 and n not in pool and n + "%" not in pool
-               and not any(n in p for p in pool)]
-        if bad:
-            removed += 1
+        if not bad(sent):
+            out.append(sent)
             continue
-        out.append(sent)
-    return "".join(out).strip(), removed
+        parts = _clauses(sent)
+        keep = [p for p in parts if not bad(p)]
+        removed += len(parts) - len(keep)
+        if keep and len(keep) < len(parts):
+            s = "".join(keep).rstrip("，, ")
+            if s and not re.search(r"[。；！？\n]$", s):
+                s += "。" if not sent.endswith("\n") else "\n"
+            out.append(s)
+    text = "".join(out).strip()
+    return re.sub(r"(^|(?<=[。；！？\n]))\s*其中[，,]?", r"\1", text), removed

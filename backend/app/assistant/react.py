@@ -4,6 +4,7 @@
 同一工具相同参数不重复调用；超限时基于已获数据出报告并标注缺口。
 """
 import json
+import re
 import time
 
 from .. import search
@@ -44,7 +45,7 @@ PLANNER = """# Role
 - kb_search：检索知识库中的规则与方法，参数 {{"query": "检索问题"}}
 
 # Core Rules（规划原则）
-1. 只使用可用工具，参数必须符合工具说明；需要上一步结果才能确定的参数（如具体计划 ID）不要猜，留给反思阶段补充。
+1. 只使用可用工具，参数必须符合工具说明；需要上一步结果才能确定参数的子任务（如按具体计划 ID 下钻）不要放进 plan，也不要写占位符，留给反思阶段用真实值补充。
 2. 子任务 3–5 个，按依赖顺序排列，每个子任务一次工具调用。
 3. 不安排任何写操作。
 
@@ -75,11 +76,13 @@ REPORTER = """# Role
 你是国际站生意助手的 Reporter，根据证据包生成结构化报告。
 
 # Core Rules（严格执行）
-1. 每个数字都必须来自证据包原值，不要自行计算新数字。
+1. 每个数字都必须来自证据包原值，不要自行计算新数字（不求和、不估算可节省的金额或点击）；预期影响用定性描述。
 2. 数据不足以支撑的结论标注「数据不足」，不推测。
 3. 只使用本店数据和平台聚合的行业数据，不点名其他商家。
-4. 不写成已执行：所有调整都是建议，涉及调预算、暂停计划的建议在 query 字段给出一句可直接执行的中文指令（例如「把 Solar Light-US 的日预算改成 200」），其他建议 query 留空。
+4. 不写成已执行：所有调整都是建议。query 字段只能是这三种句式之一，且一个 query 只写一个操作：「把 <计划名> 的日预算改成 <数字>」「暂停 <计划名> 计划」「启用 <计划名> 计划」；关键词、地域、出价、商品等其他调整 query 留空。
 5. 学习期内的计划不建议大幅调整。
+6. 调预算、启停类建议必须和证据一致：商机成本明显高于其他计划的，不建议加预算；暂停中的计划，只有证据显示有需求时才建议启用。
+7. actions 的 agent 只能填：市场洞察、店铺分析、商品发品、客户接待、营销投放。
 
 # 输出结构
 {output}
@@ -91,6 +94,22 @@ REPORTER = """# Role
 def _kb(args: dict, role: str) -> dict:
     r = search.search(args.get("query", ""), role)
     return {"query": args.get("query"), "片段": [{"文档": c["doc_name"], "位置": c["locator"], "内容": c["text"][:400]} for c in r.get("final", [])[:3]]}
+
+
+# 报告里的「一键执行」按钮只放演示版能承接的写操作，避免「暂停关键词」被当成「暂停整个计划」
+_QUERY_OK = re.compile(r"^(把\s*\S.{0,40}?的日预算改成\s*\d+|(暂停|启用)\s*\S.{0,40}?计划)\s*$")
+_PLACEHOLDER = re.compile(r"[<＜]|由\s*T\d|待定|上一步|TBD", re.I)
+
+
+def _clean(p: dict) -> dict:
+    """去掉空参数（如 campaign_ids: ""），保留有值的参数。"""
+    p["args"] = {k: v for k, v in (p.get("args") or {}).items() if v not in ("", None, [], {})}
+    return p
+
+
+def _placeholder(p: dict) -> bool:
+    """参数里写了占位符（如「<由 T1 结果确定的计划 ID>」）：不能执行，留给反思阶段用真实值补充。"""
+    return bool(_PLACEHOLDER.search(json.dumps(p.get("args") or {}, ensure_ascii=False)))
 
 
 def _brief(obs: dict) -> str:
@@ -134,8 +153,11 @@ def run(code: str, q: str, slots: dict, s: dict, role: str, trace: list) -> dict
     t = time.perf_counter()
     try:
         out, info = llm.chat_json("reason", PLANNER.format(**ctx), f"任务参数：{json.dumps(slots, ensure_ascii=False)}", max_tokens=900)
-        plan = [p for p in out.get("plan", []) if p.get("tool") in task["tools"]][:5]
-        step(trace, "react", "Planner：拆解子任务链", " → ".join(f"{p['id']} {p.get('goal', '')}" for p in plan), t, model=info["model"])
+        plan = [_clean(p) for p in out.get("plan", []) if p.get("tool") in task["tools"]]
+        dropped = [p for p in plan if _placeholder(p)]
+        plan = [p for p in plan if not _placeholder(p)][:5]
+        step(trace, "react", "Planner：拆解子任务链", " → ".join(f"{p['id']} {p.get('goal', '')}" for p in plan)
+             + (f"（{len(dropped)} 个依赖上一步结果的子任务留给反思阶段）" if dropped else ""), t, model=info["model"])
     except llm.LLMError as e:
         plan = _mock_plan(code)
         step(trace, "react", "Planner：拆解子任务链（规则兜底）", " → ".join(f"{p['id']} {p['goal']}" for p in plan) + f"；{e}", t, status="degraded")
@@ -184,7 +206,8 @@ def run(code: str, q: str, slots: dict, s: dict, role: str, trace: list) -> dict
             model = info["model"]
         except llm.LLMError:
             r, model = _mock_reflect(code, evidence, done), None
-        adds = [a for a in (r.get("add_steps") or []) if a.get("tool") in task["tools"]][:4]
+        adds = [_clean(a) for a in (r.get("add_steps") or []) if a.get("tool") in task["tools"]]
+        adds = [a for a in adds if not _placeholder(a)][:4]
         step(trace, "react", f"Reflector 第 {rnd + 1} 轮：{'继续补充数据' if r.get('decision') == 'continue' and adds else '证据充分，结束执行'}",
              r.get("reason", ""), t, model=model)
         if r.get("decision") != "continue" or not adds:
@@ -218,13 +241,16 @@ def run(code: str, q: str, slots: dict, s: dict, role: str, trace: list) -> dict
     for f in rep.get("findings", []):
         f["detail"], n = number_check(f.get("detail", ""), ev_json)
         removed += n
+    for a in rep.get("actions", []):  # 建议的「预期影响」也不许出现自己算的数字（建议本身可以写新预算，如「改成 150」）
+        a["impact"], n = number_check(a.get("impact", ""), ev_json)
+        removed += n
     step(trace, "post", "数字一致性校验", "通过" if not removed else f"删除 {removed} 句与证据不一致的内容", status="ok" if not removed else "fixed")
 
     blocks = [{"type": "progress", "title": f"{task['name']} · 执行步骤（{steps_used} 步）", "steps": progress}]
     blocks.append({"type": "report", "title": f"{task['name']}报告", "summary": rep.get("summary", []), "findings": rep.get("findings", []),
                    "actions": rep.get("actions", []), "notes": rep.get("data_notes", "")})
     blocks += _data_tables(code, evidence)
-    options = [{"label": a["action"][:24], "query": a["query"]} for a in rep.get("actions", []) if a.get("query")][:3]
+    options = [{"label": a["query"][:30], "query": a["query"]} for a in rep.get("actions", []) if _QUERY_OK.match(a.get("query") or "")][:3]
     return {"mode": "react", "answer": "", "blocks": blocks, "options": options}
 
 

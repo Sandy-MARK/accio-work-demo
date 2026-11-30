@@ -150,7 +150,7 @@ def _intent_trace(trace, rec, chosen, t):
     parts = []
     if l1:
         parts.append("L1 候选：" + "；".join(f"{x['code']} {x['name']} {x['score']}" for x in l1["top3"])
-                     + f"（阈值 {l1['threshold'][0]}、差值 {l1['threshold'][1]}，{'采用' if l1['accepted'] else '未达标，交给 L2'}）")
+                     + f"（阈值 {l1['threshold'][0]}、差值 {l1['threshold'][1]}，{'采用' if l1['accepted'] else (l1.get('write_check') or '未达标，交给 L2')}）")
     if rec.get("l2"):
         r2 = rec["l2"]
         parts.append(f"L2：{r2.get('l2')} 置信度 {r2.get('confidence')}；第二 {r2.get('second_l2') or '—'} {r2.get('second_confidence') or ''}")
@@ -164,12 +164,13 @@ def _intent_trace(trace, rec, chosen, t):
 
 
 def _finish(res, s, sid, q, agent, code, trace, t0, usage0, *, executed=False, dispatched=False, dispatch=None):
-    text, hits = post_process(res.get("answer", ""), executed=executed)
+    write_ctx = res.get("mode") in ("confirm", "done") or code in WRITE_INTENTS  # 只有写操作场景才可能「未确认称已执行」
+    text, hits = post_process(res.get("answer", ""), executed=executed, write_ctx=write_ctx)
     for b in res.get("blocks", []):
         if b.get("type") == "cards":
             for item in b["items"]:
                 for k, v in item.items():
-                    item[k] = post_process(str(v), executed=executed)[0]
+                    item[k] = post_process(str(v), executed=executed, write_ctx=write_ctx)[0]
     step(trace, "post", "后处理", "、".join(hits) if hits else "输出风控、脱敏检查通过")
     res["answer"] = text
     memory.remember(s, q, text or res.get("mode", ""), agent_name(agent) if agent else "", code)

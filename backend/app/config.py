@@ -44,7 +44,9 @@ DATA_DIR = ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 DB_PATH = DATA_DIR / "kb.sqlite3"
 
-# 意图识别 L1（演示版用向量相似度代替 BERT）：最高分与第一、二名差值同时达标才直接采用
+# 意图识别 L1（演示版用向量相似度代替 BERT）：最高分与第一、二名差值同时达标才直接采用。
+# 2026-11-30 用 67 句换说法的问题校准（scripts/calibrate_l1.py）：0.78 / 0.04 时 L1 直接采用 46%、采用的全部正确，
+# 闲聊与超范围问题无误采；降到 0.75 起开始出现误判，且误判会进入 ReAct 诊断。其余交给 L2 大模型。
 INTENT_L1_SCORE = float(os.getenv("INTENT_L1_SCORE", "0.78"))
 INTENT_L1_GAP = float(os.getenv("INTENT_L1_GAP", "0.04"))
 # 意图识别 L2（大模型）：先过阈值 0.85，再比第一、二名差值 0.05（PRD 五（三）2.3）

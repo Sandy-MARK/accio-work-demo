@@ -71,7 +71,10 @@ def _product_list(args, ctx):
 
 def _inquiries(args, ctx):
     rows = D.inquiries(int(args.get("days") or 7), args.get("reply_status"), args.get("value_level"), args.get("country"))
-    return {"筛选条件": {k: v for k, v in args.items() if v}, "买家": rows, "数量": len(rows)}
+    count = lambda key: {v: sum(1 for r in rows if r[key] == v) for v in dict.fromkeys(r[key] for r in rows)}
+    # 计数由程序完成，模型只引用，不自己数（确定性的事交给脚本）
+    return {"筛选条件": {k: v for k, v in args.items() if v}, "买家": rows, "数量": len(rows),
+            "按价值评级统计": count("价值评级"), "按状态统计": count("状态")}
 
 
 def _buyer(args, ctx):
